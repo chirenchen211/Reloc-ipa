@@ -32,11 +32,11 @@ on:
         required: false
         default: ''
       runner:
-        description: 'macOS runner 镜像（排队久就换一个）'
+        description: 'macOS runner 镜像（macos-14 已退役）'
         required: true
-        default: 'macos-14'
+        default: 'macos-26'
         type: choice
-        options: [macos-14, macos-15, macos-latest]
+        options: [macos-26, macos-15, macos-latest]
   push:
     tags: ['v*']
 
@@ -45,7 +45,7 @@ permissions:
 
 jobs:
   ipa:
-    runs-on: ${{ inputs.runner || 'macos-14' }}
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 40
     env:
       SIGN_MODE: ${{ github.event.inputs.sign || 'unsigned' }}
