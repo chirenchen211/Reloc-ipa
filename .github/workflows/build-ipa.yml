@@ -31,6 +31,12 @@ on:
         description: '覆盖 CFBundleShortVersionString（留空则用源码里的 1.0.7）'
         required: false
         default: ''
+      runner:
+        description: 'macOS runner 镜像（排队久就换一个）'
+        required: true
+        default: 'macos-14'
+        type: choice
+        options: [macos-14, macos-15, macos-latest]
   push:
     tags: ['v*']
 
@@ -39,7 +45,7 @@ permissions:
 
 jobs:
   ipa:
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-14' }}
     timeout-minutes: 40
     env:
       SIGN_MODE: ${{ github.event.inputs.sign || 'unsigned' }}
