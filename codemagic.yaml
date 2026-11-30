@@ -1,0 +1,135 @@
+# Codemagic 配置：零 Mac 出未签名 ipa（免费额度 500 min/月，构建约 4~6 min）
+#
+# 用法：
+#   1) codemagic.io 用 GitHub 账号登录 → Add application → 选 chirenchen211/Reloc-ipa
+#   2) 项目类型选 "Other" / "Flutter" 都行（本文件已接管全部步骤）
+#   3) 页面会自动读取本文件 → Start new build → 选 ios-unsigned
+#   4) 跑完在 Artifacts 里下载 Reloc-unsigned.ipa
+#
+# 可选：在 Environment variables 里加
+#   MFI_CERT_P7B_BASE64 / MFI_IDENTITY_PK8_BASE64（勾 Secure）→ 构建时还原 MFi 凭据
+# 要出已签名 ipa：把 p12 / mobileprovision 上传到 Code signing identities，
+#   然后把 workflow 换成 ios-signed（去掉 CODE_SIGNING_ALLOWED=NO）。
+
+workflows:
+  ios-unsigned:
+    name: Reloc unsigned IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 40
+    environment:
+      xcode: latest
+      vars:
+        APP_NAME: Reloc
+        XCODE_PROJECT: Reloc.xcodeproj
+        XCODE_SCHEME: Reloc
+        BUNDLE_ID: dev.reloc.ios
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: main
+          include: true
+    scripts:
+      - name: Show toolchain
+        script: |
+          set -e
+          xcodebuild -version
+          sw_vers
+          if ! command -v xcodegen >/dev/null; then brew install xcodegen; fi
+          xcodegen --version
+
+      - name: Restore MFi credentials (optional)
+        script: |
+          set -e
+          mkdir -p Reloc/Resources/MFi
+          if [ -n "${MFI_CERT_P7B_BASE64:-}" ]; then
+            echo "$MFI_CERT_P7B_BASE64" | base64 --decode > Reloc/Resources/MFi/certificate.p7b || true
+          fi
+          if [ -n "${MFI_IDENTITY_PK8_BASE64:-}" ]; then
+            echo "$MFI_IDENTITY_PK8_BASE64" | base64 --decode > Reloc/Resources/MFi/identity.pk8 || true
+          fi
+          ls -l Reloc/Resources/MFi || true
+
+      - name: Generate Xcode project
+        script: |
+          set -e
+          xcodegen generate
+
+      - name: Build (unsigned)
+        script: |
+          set -e
+          xcodebuild build \
+            -project "$XCODE_PROJECT" \
+            -scheme "$XCODE_SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            ENABLE_BITCODE=NO
+
+      - name: Package unsigned IPA
+        script: |
+          set -e
+          APP="build/DerivedData/Build/Products/Release-iphoneos/${APP_NAME}.app"
+          test -d "$APP"
+          mkdir -p build/Payload
+          ditto "$APP" "build/Payload/${APP_NAME}.app"
+          ( cd build && zip -qr Reloc-unsigned.ipa Payload )
+          rm -rf build/Payload
+          ls -lh build/Reloc-unsigned.ipa
+          shasum -a 256 build/Reloc-unsigned.ipa | tee build/SHA256.txt
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist"
+    artifacts:
+      - build/Reloc-unsigned.ipa
+      - build/SHA256.txt
+
+  ios-signed:
+    name: Reloc signed IPA (needs signing identities)
+    instance_type: mac_mini_m2
+    max_build_duration: 40
+    environment:
+      xcode: latest
+      ios_signing:
+        distribution_type: development
+        bundle_identifier: dev.reloc.ios
+      vars:
+        APP_NAME: Reloc
+        XCODE_PROJECT: Reloc.xcodeproj
+        XCODE_SCHEME: Reloc
+    scripts:
+      - name: Toolchain
+        script: |
+          set -e
+          if ! command -v xcodegen >/dev/null; then brew install xcodegen; fi
+          xcodegen generate
+      - name: Set up signing
+        script: |
+          set -e
+          keychain initialize
+          app-store-connect fetch-signing-files "$BUNDLE_ID" --type IOS_APP_DEVELOPMENT --create
+          keychain add-certificates
+          xcode-project use-profiles
+      - name: Build and export
+        script: |
+          set -e
+          xcodebuild archive \
+            -project "$XCODE_PROJECT" \
+            -scheme "$XCODE_SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -archivePath build/Reloc.xcarchive \
+            ENABLE_BITCODE=NO
+          mkdir -p build/export
+          xcodebuild -exportArchive \
+            -archivePath build/Reloc.xcarchive \
+            -exportPath build/export \
+            -exportOptionsPlist ExportOptions.plist \
+            -allowProvisioningUpdates
+          find build/export -name '*.ipa' -exec cp {} build/Reloc-signed.ipa \;
+          shasum -a 256 build/Reloc-signed.ipa | tee build/SHA256.txt
+    artifacts:
+      - build/Reloc-signed.ipa
+      - build/SHA256.txt
